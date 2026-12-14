@@ -141,7 +141,8 @@ FoodDeliveryApp/
 │   └── routers/                # auth, restaurants, cart, orders, owner, delivery, notifications, admin
 ├── static/                     # frontend: 9 HTML pages, css/style.css, js/api.js
 ├── tests/                      # pytest suite
-├── tools/generate_test_sheet.py
+├── tools/                      # generate_test_sheet.py, make_dfd.py
+├── documents/                  # DFD (Level 0, 1, 2) + data dictionary
 └── docs/
     ├── Requirements_Document.docx
     ├── Test_Cases.xlsx
