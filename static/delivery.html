@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QuickBite | Delivery partner</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<main>
+  <h1>Deliveries</h1>
+  <div class="grid cols-3" style="margin-bottom:1rem">
+    <div class="card stat"><div class="num" id="sActive">0</div><div class="lbl">Active tasks</div></div>
+    <div class="card stat"><div class="num" id="sDone">0</div><div class="lbl">Delivered</div></div>
+    <div class="card stat"><div class="num" id="sEarn">₹0</div><div class="lbl">Earnings (delivery fees)</div></div>
+  </div>
+  <div class="tabs">
+    <button data-tab="mine" class="active">My tasks</button>
+    <button data-tab="available">Available tasks</button>
+    <button data-tab="history">History</button>
+  </div>
+  <div class="grid cols-2" id="list"></div>
+</main>
+
+<script src="/js/api.js"></script>
+<script>
+  const { API, esc, money, statusPill, payPill } = QB;
+  QB.requireRole("delivery");
+  QB.renderHeader("delivery");
+  const $ = (id) => document.getElementById(id);
+  let tab = "mine", data = { active: [], delivered: [] }, available = [];
+
+  function card(o, actions) {
+    return `<article class="card" data-id="${o.id}">
+      <div class="row between"><h3>Order #${o.id}</h3>${statusPill(o.status)}</div>
+      <div class="small"><strong>Pick up:</strong> ${esc(o.restaurant_name)}, ${esc(o.restaurant_address)}</div>
+      <div class="small"><strong>Drop:</strong> ${esc(o.customer_name)} (${esc(o.customer_phone)}), ${esc(o.delivery_address)}</div>
+      <div class="small muted">${o.items.reduce((s, i) => s + i.qty, 0)} items · ${money(o.total)} · ${o.payment_method}
+        ${o.payment_method === "COD" && o.status !== "DELIVERED" ? '<span class="pill warn">Collect cash</span>' : payPill(o.payment_status)}</div>
+      <div class="row" style="margin-top:.6rem">${actions}</div></article>`;
+  }
+
+  function render() {
+    $("sActive").textContent = data.active.length;
+    $("sDone").textContent = data.delivered_count || 0;
+    $("sEarn").textContent = money(data.earnings || 0);
+    let html = "";
+    if (tab === "mine") {
+      html = data.active.map((o) => card(o, `
+        <a class="btn small secondary" href="${esc(o.navigation_url)}" target="_blank" rel="noopener">Navigate ↗</a>
+        ${o.status === "READY" ? '<button class="btn small" data-act="pickup">Mark picked up</button>' : ""}
+        ${o.status === "PICKED_UP" ? '<button class="btn small ok" data-act="deliver">Mark delivered</button>' : ""}
+        ${["ACCEPTED", "PREPARING"].includes(o.status) ? '<span class="small muted">Waiting for restaurant…</span>' : ""}`)).join("");
+      html = html || `<div class="card empty">No active tasks. Check “Available tasks”.</div>`;
+    } else if (tab === "available") {
+      html = available.map((o) => card(o, '<button class="btn small" data-act="accept">Accept task</button>')).join("")
+        || `<div class="card empty">No tasks waiting right now.</div>`;
+    } else {
+      html = data.delivered.map((o) => card(o, `<span class="small muted">Fee earned: ${money(o.delivery_fee)}</span>`)).join("")
+        || `<div class="card empty">No completed deliveries yet.</div>`;
+    }
+    $("list").innerHTML = html;
+  }
+
+  async function load() {
+    try {
+      [data, available] = await Promise.all([API.get("/api/delivery/tasks"), API.get("/api/delivery/available")]);
+      render();
+    } catch (e) { QB.toast(e.message, "error"); }
+  }
+
+  document.querySelectorAll(".tabs button").forEach((b) => b.onclick = () => {
+    tab = b.dataset.tab;
+    document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("active", x === b));
+    render();
+  });
+
+  $("list").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-act]"); if (!b) return;
+    const id = b.closest("[data-id]").dataset.id;
+    const act = b.dataset.act;
+    try {
+      const url = {
+        accept: `/api/delivery/tasks/${id}/accept`,
+        pickup: `/api/delivery/tasks/${id}/pickup`,
+        deliver: `/api/delivery/tasks/${id}/deliver`,
+      }[act];
+      await API.post(url);
+      QB.toast({ accept: "Task accepted", pickup: "Picked up", deliver: "Delivered!" }[act], "success");
+      load();
+    } catch (err) { QB.toast(err.message, "error"); load(); }
+  });
+
+  setInterval(load, 15000);
+  load();
+</script>
+</body>
+</html>

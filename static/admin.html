@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QuickBite | Admin</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<main>
+  <h1>Admin panel</h1>
+  <div class="grid cols-3" id="stats" style="margin-bottom:1rem"></div>
+  <div class="tabs">
+    <button data-tab="complaints" class="active">Complaints</button>
+    <button data-tab="users">Users</button>
+    <button data-tab="restaurants">Restaurants</button>
+  </div>
+  <section class="card table-wrap" id="content"></section>
+</main>
+
+<script src="/js/api.js"></script>
+<script>
+  const { API, Auth, esc, money } = QB;
+  QB.requireRole("admin");
+  QB.renderHeader("admin");
+  const $ = (id) => document.getElementById(id);
+  const me = Auth.user();
+  let tab = "complaints";
+
+  async function loadStats() {
+    const s = await API.get("/api/admin/stats");
+    const tiles = [["Users", s.users], ["Restaurants", s.restaurants], ["Delivery partners", s.delivery_partners],
+                   ["Orders", s.orders], ["Revenue (paid)", money(s.revenue)], ["Open complaints", s.open_complaints]];
+    $("stats").innerHTML = tiles.map(([l, v]) => `<div class="card stat"><div class="num">${v}</div><div class="lbl">${l}</div></div>`).join("");
+  }
+
+  async function loadTab() {
+    const box = $("content");
+    try {
+      if (tab === "users") {
+        const users = await API.get("/api/admin/users");
+        box.innerHTML = `<table><tr><th>ID</th><th>Name</th><th>Email</th><th>Phone</th><th>Role</th><th>Status</th><th></th></tr>
+          ${users.map((u) => `<tr data-id="${u.id}"><td>${u.id}</td><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td>${esc(u.phone)}</td>
+            <td>${u.role}</td><td><span class="pill ${u.is_active ? "ok" : "bad"}">${u.is_active ? "Active" : "Inactive"}</span></td>
+            <td>${u.id === me.id ? "" : `<button class="btn small ${u.is_active ? "danger" : "ok"}" data-act="user" data-active="${!u.is_active}">${u.is_active ? "Deactivate" : "Activate"}</button>`}</td></tr>`).join("")}</table>`;
+      } else if (tab === "restaurants") {
+        const rs = await API.get("/api/admin/restaurants");
+        box.innerHTML = `<table><tr><th>ID</th><th>Restaurant</th><th>Owner</th><th>Menu</th><th>Orders</th><th>Status</th><th></th></tr>
+          ${rs.map((r) => `<tr data-id="${r.id}"><td>${r.id}</td><td>${esc(r.name)}<div class="small muted">${esc(r.cuisine)} · ${esc(r.area)}</div></td>
+            <td>${esc(r.owner_name)}<div class="small muted">${esc(r.owner_email)}</div></td><td>${r.item_count}</td><td>${r.order_count}</td>
+            <td><span class="pill ${r.is_active ? "ok" : "bad"}">${r.is_active ? "Active" : "Inactive"}</span></td>
+            <td><button class="btn small ${r.is_active ? "danger" : "ok"}" data-act="restaurant" data-active="${!r.is_active}">${r.is_active ? "Deactivate" : "Activate"}</button></td></tr>`).join("")}</table>`;
+      } else {
+        const cs = await API.get("/api/admin/complaints");
+        box.innerHTML = cs.length ? `<table><tr><th>#</th><th>Customer</th><th>Complaint</th><th>Status</th><th>Response</th></tr>
+          ${cs.map((c) => `<tr data-id="${c.id}"><td>${c.id}</td><td>${esc(c.customer_name)}<div class="small muted">${esc(c.customer_email)}</div></td>
+            <td><strong>${esc(c.subject)}</strong>${c.order_id ? ` <span class="pill">Order #${c.order_id}</span>` : ""}<div class="small">${esc(c.description)}</div></td>
+            <td><span class="pill ${c.status === "OPEN" ? "warn" : "ok"}">${c.status}</span></td>
+            <td>${c.status === "OPEN"
+              ? `<textarea rows="2" placeholder="Response to customer"></textarea><button class="btn small ok" data-act="resolve" style="margin-top:.3rem">Resolve</button>`
+              : esc(c.admin_response)}</td></tr>`).join("")}</table>`
+          : `<div class="empty">No complaints.</div>`;
+      }
+    } catch (e) { QB.toast(e.message, "error"); }
+  }
+
+  document.querySelectorAll(".tabs button").forEach((b) => b.onclick = () => {
+    tab = b.dataset.tab;
+    document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("active", x === b));
+    loadTab();
+  });
+
+  $("content").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-act]"); if (!b) return;
+    const row = b.closest("[data-id]"), id = row.dataset.id;
+    try {
+      if (b.dataset.act === "resolve") {
+        await API.patch(`/api/admin/complaints/${id}/resolve`, { response: row.querySelector("textarea").value });
+        QB.toast("Complaint resolved", "success");
+      } else {
+        const active = b.dataset.active === "true";
+        const url = b.dataset.act === "user" ? `/api/admin/users/${id}/active` : `/api/admin/restaurants/${id}/active`;
+        await API.patch(url, { is_active: active });
+        QB.toast(active ? "Activated" : "Deactivated", "success");
+      }
+      loadTab(); loadStats();
+    } catch (err) { QB.toast(err.message, "error"); }
+  });
+
+  loadStats().catch((e) => QB.toast(e.message, "error"));
+  loadTab();
+</script>
+</body>
+</html>

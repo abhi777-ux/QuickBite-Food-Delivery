@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QuickBite | Cart and checkout</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<main>
+  <h1>Cart &amp; checkout</h1>
+  <div class="split">
+    <section class="stack">
+      <div class="card" id="items"></div>
+      <div class="card" id="checkout">
+        <h2>Delivery address</h2>
+        <div id="addressBox"></div>
+        <h2 style="margin-top:1.2rem">Payment</h2>
+        <div class="row" style="margin-bottom:.8rem">
+          <label class="checkbox"><input type="radio" name="pm" value="UPI" checked> UPI</label>
+          <label class="checkbox"><input type="radio" name="pm" value="CARD"> Card</label>
+          <label class="checkbox"><input type="radio" name="pm" value="COD"> Cash on delivery</label>
+        </div>
+        <div id="upiFields" class="field"><label for="upi">UPI ID</label><input id="upi" placeholder="yourname@okaxis"></div>
+        <div id="cardFields" class="hidden">
+          <div class="field"><label for="cardName">Name on card</label><input id="cardName" autocomplete="off"></div>
+          <div class="field"><label for="cardNo">Card number</label><input id="cardNo" inputmode="numeric" maxlength="19" placeholder="4111 1111 1111 1111" autocomplete="off"></div>
+          <div class="form-grid">
+            <div class="field"><label for="cardExp">Expiry (MM/YY)</label><input id="cardExp" maxlength="5" placeholder="12/29" autocomplete="off"></div>
+            <div class="field"><label for="cardCvv">CVV</label><input id="cardCvv" type="password" inputmode="numeric" maxlength="3" autocomplete="off"></div>
+          </div>
+        </div>
+        <p class="small muted">This is a simulated payment gateway: no real money is charged.
+          Test declines: UPI <code>fail@upi</code>, card <code>4000 0000 0000 0002</code>.</p>
+      </div>
+    </section>
+    <aside class="card" style="position:sticky;top:5rem">
+      <h2>Bill summary</h2>
+      <div id="summary"></div>
+      <button class="btn block" id="placeBtn" style="margin-top:1rem" disabled>Place order</button>
+    </aside>
+  </div>
+</main>
+
+<script src="/js/api.js"></script>
+<script>
+  const { API, esc, money } = QB;
+  QB.requireRole("customer");
+  QB.renderHeader("cart");
+  const $ = (id) => document.getElementById(id);
+  let cart = null, addresses = [];
+
+  function render() {
+    const empty = !cart.items.length;
+    $("checkout").classList.toggle("hidden", empty);
+    $("items").innerHTML = empty
+      ? `<div class="empty"><p>Your cart is empty.</p><a class="btn" href="/index.html">Browse restaurants</a></div>`
+      : `<div class="row between"><h2>${esc(cart.restaurant.name)}</h2>
+           <button class="btn small secondary" id="clearBtn">Clear cart</button></div>` +
+        cart.items.map((i) => `
+          <div class="menu-item ${i.is_available ? "" : "dim"}" data-id="${i.menu_item_id}">
+            <div><span class="${i.is_veg ? "veg" : "nonveg"}"></span><strong>${esc(i.name)}</strong>
+              <div class="small muted">${money(i.price)} each${i.is_available ? "" : " · no longer available"}</div></div>
+            <div class="row">
+              <div class="qty"><button data-act="dec" aria-label="Decrease">−</button><span data-testid="qty-${i.menu_item_id}">${i.qty}</span><button data-act="inc" aria-label="Increase">+</button></div>
+              <span class="price" style="min-width:4.5rem;text-align:right">${money(i.line_total)}</span>
+              <button class="btn small secondary" data-act="remove">Remove</button>
+            </div>
+          </div>`).join("");
+    $("summary").innerHTML = `
+      <div class="summary-line"><span>Items (${cart.item_count})</span><span>${money(cart.subtotal)}</span></div>
+      <div class="summary-line"><span>Delivery fee</span><span>${money(cart.delivery_fee)}</span></div>
+      <div class="summary-line"><span>Estimated delivery</span><span>${cart.eta_minutes ? cart.eta_minutes + " min" : "-"}</span></div>
+      <div class="summary-line total"><span>Total</span><span data-testid="total">${money(cart.total)}</span></div>`;
+    $("placeBtn").disabled = empty || !addresses.length;
+    if ($("clearBtn")) $("clearBtn").onclick = async () => { cart = await API.del("/api/cart"); render(); };
+  }
+
+  function renderAddresses() {
+    $("addressBox").innerHTML = addresses.length
+      ? `<select id="addr">${addresses.map((a) => `<option value="${a.id}" ${a.is_default ? "selected" : ""}>${esc(a.label)}: ${esc(a.line)}, ${esc(a.city)} ${esc(a.pincode)}</option>`).join("")}</select>
+         <p class="small"><a href="/profile.html">Manage addresses</a></p>`
+      : `<p class="muted">You have no saved address. <a href="/profile.html">Add one in your profile</a> to place an order.</p>`;
+  }
+
+  $("items").addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-act]");
+    if (!btn) return;
+    const row = btn.closest("[data-id]");
+    const id = Number(row.dataset.id);
+    const item = cart.items.find((i) => i.menu_item_id === id);
+    try {
+      if (btn.dataset.act === "remove") cart = await API.del(`/api/cart/items/${id}`);
+      else cart = await API.patch(`/api/cart/items/${id}`, { qty: item.qty + (btn.dataset.act === "inc" ? 1 : -1) });
+      render();
+    } catch (err) { QB.toast(err.message, "error"); }
+  });
+
+  document.querySelectorAll("input[name=pm]").forEach((r) => r.addEventListener("change", () => {
+    const pm = document.querySelector("input[name=pm]:checked").value;
+    $("upiFields").classList.toggle("hidden", pm !== "UPI");
+    $("cardFields").classList.toggle("hidden", pm !== "CARD");
+  }));
+
+  $("placeBtn").onclick = async () => {
+    const pm = document.querySelector("input[name=pm]:checked").value;
+    const body = { address_id: Number($("addr").value), payment_method: pm };
+    if (pm === "UPI") body.upi_id = $("upi").value;
+    if (pm === "CARD") Object.assign(body, { card_name: $("cardName").value, card_number: $("cardNo").value,
+                                             card_expiry: $("cardExp").value, card_cvv: $("cardCvv").value });
+    $("placeBtn").disabled = true;
+    $("placeBtn").textContent = "Processing payment…";
+    try {
+      const order = await API.post("/api/orders/checkout", body);
+      QB.toast(`Order #${order.id} placed!`, "success");
+      location.href = `/orders.html?id=${order.id}`;
+    } catch (err) {
+      QB.toast(err.message, "error");
+      $("placeBtn").disabled = false;
+      $("placeBtn").textContent = "Place order";
+      cart = await API.get("/api/cart");  // cart is unchanged after a failed payment
+      render();
+    }
+  };
+
+  (async () => {
+    try {
+      [cart, addresses] = await Promise.all([API.get("/api/cart"), API.get("/api/auth/addresses")]);
+      renderAddresses();
+      render();
+    } catch (e) { QB.toast(e.message, "error"); }
+  })();
+</script>
+</body>
+</html>

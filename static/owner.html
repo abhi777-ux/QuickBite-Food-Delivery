@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QuickBite | Restaurant dashboard</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<main>
+  <div class="row between" style="margin-bottom:1rem">
+    <div><h1 id="rName">My restaurant</h1><div class="muted" id="rMeta"></div></div>
+    <label class="checkbox card" style="padding:.5rem .8rem"><input type="checkbox" id="openToggle"> Accepting orders</label>
+  </div>
+  <div class="tabs">
+    <button data-tab="orders" class="active">Orders</button>
+    <button data-tab="menu">Menu</button>
+    <button data-tab="settings">Restaurant details</button>
+  </div>
+
+  <!-- FR7 -->
+  <section id="tab-orders">
+    <div class="row" style="margin-bottom:.75rem">
+      <select id="orderFilter" style="width:auto">
+        <option value="active">Active orders</option>
+        <option value="">All orders</option>
+        <option value="DELIVERED">Delivered</option>
+        <option value="REJECTED">Rejected</option>
+      </select>
+    </div>
+    <div class="grid cols-2" id="orderList"></div>
+  </section>
+
+  <!-- FR6 -->
+  <section id="tab-menu" class="hidden split">
+    <div class="card"><h2>Menu items</h2><div class="table-wrap" id="menuTable"></div></div>
+    <form class="card" id="itemForm">
+      <h2 id="itemFormTitle">Add menu item</h2>
+      <input type="hidden" id="iId">
+      <div class="field"><label for="iName">Name</label><input id="iName"></div>
+      <div class="field"><label for="iDesc">Description</label><input id="iDesc"></div>
+      <div class="form-grid">
+        <div class="field"><label for="iCat">Category</label><input id="iCat" value="Main"></div>
+        <div class="field"><label for="iPrice">Price (₹)</label><input id="iPrice" type="number" min="1" step="0.5"></div>
+      </div>
+      <label class="checkbox field"><input type="checkbox" id="iVeg" checked> Vegetarian</label>
+      <label class="checkbox field"><input type="checkbox" id="iAvail" checked> Available</label>
+      <div class="row"><button class="btn" type="submit">Save item</button>
+        <button class="btn secondary hidden" type="button" id="iCancel">Cancel edit</button></div>
+    </form>
+  </section>
+
+  <section id="tab-settings" class="hidden">
+    <form class="card" id="restForm" style="max-width:560px">
+      <div class="field"><label for="sName">Restaurant name</label><input id="sName"></div>
+      <div class="form-grid">
+        <div class="field"><label for="sCuisine">Cuisine</label><input id="sCuisine"></div>
+        <div class="field"><label for="sArea">Area</label><input id="sArea"></div>
+      </div>
+      <div class="field"><label for="sAddr">Address</label><input id="sAddr"></div>
+      <button class="btn" type="submit">Save details</button>
+    </form>
+  </section>
+</main>
+
+<script src="/js/api.js"></script>
+<script>
+  const { API, esc, money, statusPill, payPill } = QB;
+  QB.requireRole("restaurant");
+  QB.renderHeader("owner");
+  const $ = (id) => document.getElementById(id);
+  let menu = [];
+  const ACTIONS = {
+    PLACED: [["ACCEPTED", "Accept", "ok"], ["REJECTED", "Reject", "danger"]],
+    ACCEPTED: [["PREPARING", "Start preparing", ""]],
+    PREPARING: [["READY", "Mark ready for pickup", "ok"]],
+  };
+
+  document.querySelectorAll(".tabs button").forEach((b) => b.onclick = () => {
+    document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("active", x === b));
+    ["orders", "menu", "settings"].forEach((t) => $("tab-" + t).classList.toggle("hidden", t !== b.dataset.tab));
+  });
+
+  async function loadRestaurant() {
+    const r = await API.get("/api/owner/restaurant");
+    $("rName").textContent = r.name;
+    $("rMeta").textContent = `${r.cuisine} · ${r.area}${r.is_active ? "" : " · DEACTIVATED BY ADMIN"}`;
+    $("openToggle").checked = r.is_open;
+    $("sName").value = r.name; $("sCuisine").value = r.cuisine; $("sArea").value = r.area; $("sAddr").value = r.address;
+  }
+
+  $("openToggle").onchange = async () => {
+    try { await API.put("/api/owner/restaurant", { is_open: $("openToggle").checked });
+          QB.toast($("openToggle").checked ? "Now accepting orders" : "Restaurant closed", "success"); }
+    catch (e) { QB.toast(e.message, "error"); }
+  };
+
+  $("restForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await API.put("/api/owner/restaurant", { name: $("sName").value, cuisine: $("sCuisine").value,
+                                               area: $("sArea").value, address: $("sAddr").value });
+      QB.toast("Details saved", "success"); loadRestaurant();
+    } catch (err) { QB.toast(err.message, "error"); }
+  });
+
+  // ---------- orders (FR7) ----------
+  async function loadOrders() {
+    const f = $("orderFilter").value;
+    let list = await API.get("/api/owner/orders" + (f && f !== "active" ? "?status=" + f : ""));
+    if (f === "active") list = list.filter((o) => !["DELIVERED", "REJECTED"].includes(o.status));
+    $("orderList").innerHTML = list.length ? list.map((o) => `
+      <article class="card" data-id="${o.id}">
+        <div class="row between"><h3>Order #${o.id}</h3>${statusPill(o.status)}</div>
+        <div class="small muted">${esc(o.created_at)} · ${esc(o.customer_name)} · ${o.payment_method} ${payPill(o.payment_status)}</div>
+        <ul class="small">${o.items.map((i) => `<li>${esc(i.name)} × ${i.qty}</li>`).join("")}</ul>
+        <div class="row between"><strong>${money(o.total)}</strong>
+          <span class="small muted">${o.partner_name ? "Rider: " + esc(o.partner_name) : "No rider yet"}</span></div>
+        <div class="row" style="margin-top:.6rem">${(ACTIONS[o.status] || []).map(([s, t, cls]) =>
+          `<button class="btn small ${cls}" data-status="${s}">${t}</button>`).join("")}</div>
+      </article>`).join("") : `<div class="card empty">No orders here.</div>`;
+  }
+  $("orderFilter").onchange = loadOrders;
+  $("orderList").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-status]"); if (!b) return;
+    const id = b.closest("[data-id]").dataset.id;
+    if (b.dataset.status === "REJECTED" && !confirm(`Reject order #${id}?`)) return;
+    try { await API.patch(`/api/owner/orders/${id}/status`, { status: b.dataset.status });
+          QB.toast(`Order #${id} updated`, "success"); loadOrders(); }
+    catch (err) { QB.toast(err.message, "error"); }
+  });
+
+  // ---------- menu (FR6) ----------
+  async function loadMenu() {
+    menu = await API.get("/api/owner/menu");
+    $("menuTable").innerHTML = menu.length ? `<table>
+      <tr><th>Item</th><th>Price</th><th>Available</th><th></th></tr>
+      ${menu.map((m) => `<tr data-id="${m.id}">
+        <td><span class="${m.is_veg ? "veg" : "nonveg"}"></span>${esc(m.name)}<div class="small muted">${esc(m.category)}</div></td>
+        <td>${money(m.price)}</td>
+        <td><input type="checkbox" data-act="avail" ${m.is_available ? "checked" : ""} style="width:auto" aria-label="Available"></td>
+        <td><div class="row" style="flex-wrap:nowrap;gap:.4rem"><button class="btn small secondary" data-act="edit">Edit</button>
+            <button class="btn small danger" data-act="delete">Delete</button></div></td></tr>`).join("")}</table>`
+      : `<div class="empty">No menu items yet. Add your first dish.</div>`;
+  }
+
+  function resetItemForm() {
+    $("itemForm").reset(); $("iId").value = ""; $("iCat").value = "Main";
+    $("itemFormTitle").textContent = "Add menu item"; $("iCancel").classList.add("hidden");
+  }
+  $("iCancel").onclick = resetItemForm;
+
+  $("menuTable").addEventListener("click", async (e) => {
+    const el = e.target.closest("[data-act]"); if (!el) return;
+    const id = Number(el.closest("[data-id]").dataset.id);
+    const m = menu.find((x) => x.id === id);
+    try {
+      if (el.dataset.act === "avail") {
+        await API.put(`/api/owner/menu/${id}`, { is_available: el.checked });
+        QB.toast(`${m.name} is now ${el.checked ? "available" : "unavailable"}`, "success");
+      } else if (el.dataset.act === "edit") {
+        $("iId").value = id; $("iName").value = m.name; $("iDesc").value = m.description; $("iCat").value = m.category;
+        $("iPrice").value = m.price; $("iVeg").checked = m.is_veg; $("iAvail").checked = m.is_available;
+        $("itemFormTitle").textContent = "Edit menu item"; $("iCancel").classList.remove("hidden");
+      } else if (el.dataset.act === "delete" && confirm(`Delete ${m.name}?`)) {
+        await API.del(`/api/owner/menu/${id}`); loadMenu();
+      }
+    } catch (err) { QB.toast(err.message, "error"); loadMenu(); }
+  });
+
+  $("itemForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const body = { name: $("iName").value, description: $("iDesc").value, category: $("iCat").value,
+                   price: Number($("iPrice").value), is_veg: $("iVeg").checked, is_available: $("iAvail").checked };
+    try {
+      if ($("iId").value) await API.put(`/api/owner/menu/${$("iId").value}`, body);
+      else await API.post("/api/owner/menu", body);
+      QB.toast("Menu item saved", "success"); resetItemForm(); loadMenu();
+    } catch (err) { QB.toast(err.message, "error"); }
+  });
+
+  let lastUnread = -1;
+  document.addEventListener("qb:notifications", (e) => {
+    if (e.detail.unread !== lastUnread) { lastUnread = e.detail.unread; loadOrders().catch(() => {}); }
+  });
+  setInterval(() => loadOrders().catch(() => {}), 20000);
+  Promise.all([loadRestaurant(), loadOrders(), loadMenu()]).catch((e) => QB.toast(e.message, "error"));
+</script>
+</body>
+</html>

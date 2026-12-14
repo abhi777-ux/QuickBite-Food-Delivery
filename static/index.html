@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QuickBite | Order food online</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<main>
+  <section class="hero">
+    <h1>Hungry? Order from the best of Kolkata.</h1>
+    <p>Browse menus, see the delivery fee and time up front, and track your order live.</p>
+    <form class="search card" id="searchForm" style="padding:.35rem">
+      <input id="q" placeholder="Search restaurants, cuisines or dishes (e.g. biryani)" aria-label="Search">
+      <select id="cuisine" aria-label="Cuisine"><option value="">All cuisines</option></select>
+      <label class="checkbox" style="margin:0 .5rem;color:var(--ink)"><input type="checkbox" id="veg"> Veg only</label>
+      <button class="btn" type="submit">Search</button>
+    </form>
+  </section>
+
+  <div class="row between" style="margin-bottom:.75rem">
+    <h2 id="resultTitle">All restaurants</h2>
+    <span class="muted small" id="resultCount"></span>
+  </div>
+  <div class="grid cols-3" id="list"></div>
+</main>
+<footer>QuickBite: RAD Food Delivery mini project (ESC501)</footer>
+
+<script src="/js/api.js"></script>
+<script>
+  const { API, Auth, esc, money } = QB;
+  const user = Auth.user();
+  if (user && user.role !== "customer") location.href = QB.homeFor(user.role);
+  QB.renderHeader("browse");
+
+  async function loadCuisines() {
+    const list = await API.get("/api/restaurants/cuisines");
+    document.getElementById("cuisine").innerHTML += list.map((c) => `<option>${esc(c)}</option>`).join("");
+  }
+
+  async function search() {
+    const q = document.getElementById("q").value.trim();
+    const cuisine = document.getElementById("cuisine").value;
+    const veg = document.getElementById("veg").checked;
+    const params = new URLSearchParams();
+    if (q) params.set("q", q);
+    if (cuisine) params.set("cuisine", cuisine);
+    if (veg) params.set("veg_only", "true");
+    const box = document.getElementById("list");
+    try {
+      const rows = await API.get("/api/restaurants?" + params);
+      document.getElementById("resultTitle").textContent = q || cuisine || veg ? "Search results" : "All restaurants";
+      document.getElementById("resultCount").textContent = `${rows.length} found`;
+      box.innerHTML = rows.length ? rows.map((r) => `
+        <a class="card link ${r.is_open ? "" : "dim"}" href="/restaurant.html?id=${r.id}" data-testid="restaurant-card">
+          <div class="row between"><h3>${esc(r.name)}</h3>
+            ${r.is_open ? '<span class="pill ok">Open</span>' : '<span class="pill bad">Closed</span>'}</div>
+          <div class="muted">${esc(r.cuisine)} · ${esc(r.area)}</div>
+          <div class="small" style="margin-top:.5rem">${r.item_count} dishes${r.min_price ? " · from " + money(r.min_price) : ""}</div>
+        </a>`).join("")
+        : `<div class="card empty">No restaurants match your search.</div>`;
+    } catch (e) { QB.toast(e.message, "error"); }
+  }
+
+  document.getElementById("searchForm").addEventListener("submit", (e) => { e.preventDefault(); search(); });
+  document.getElementById("cuisine").addEventListener("change", search);
+  document.getElementById("veg").addEventListener("change", search);
+  loadCuisines().catch(() => {});
+  search();
+</script>
+</body>
+</html>

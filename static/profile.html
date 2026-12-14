@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QuickBite | Profile</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<main>
+  <h1>My profile</h1>
+  <div class="grid cols-2">
+    <form class="card" id="profileForm">
+      <h2>Account details</h2>
+      <div class="field"><label>Email</label><input id="pEmail" disabled></div>
+      <div class="field"><label>Role</label><input id="pRole" disabled></div>
+      <div class="field"><label for="pName">Full name</label><input id="pName"></div>
+      <div class="field"><label for="pPhone">Mobile number</label><input id="pPhone" maxlength="10" inputmode="numeric"></div>
+      <button class="btn" type="submit">Save changes</button>
+    </form>
+
+    <div class="card hidden" id="addrCard">
+      <h2>Saved addresses</h2>
+      <div id="addrList"></div>
+      <form id="addrForm" style="margin-top:1rem">
+        <h3 id="addrFormTitle">Add a new address</h3>
+        <input type="hidden" id="aId">
+        <div class="form-grid">
+          <div class="field"><label for="aLabel">Label</label><input id="aLabel" placeholder="Home / Work"></div>
+          <div class="field"><label for="aPin">PIN code</label><input id="aPin" maxlength="6" inputmode="numeric"></div>
+        </div>
+        <div class="field"><label for="aLine">Address line</label><input id="aLine" placeholder="Flat, building, street"></div>
+        <div class="field"><label for="aCity">City</label><input id="aCity" value="Kolkata"></div>
+        <label class="checkbox field"><input type="checkbox" id="aDefault"> Make this my default address</label>
+        <div class="row"><button class="btn" type="submit">Save address</button>
+          <button class="btn secondary hidden" type="button" id="aCancel">Cancel edit</button></div>
+      </form>
+    </div>
+  </div>
+</main>
+
+<script src="/js/api.js"></script>
+<script>
+  const { API, Auth, esc } = QB;
+  const user = QB.requireRole();
+  QB.renderHeader("profile");
+  const $ = (id) => document.getElementById(id);
+  let addresses = [];
+
+  async function loadProfile() {
+    const me = await API.get("/api/auth/me");
+    $("pEmail").value = me.email; $("pRole").value = me.role;
+    $("pName").value = me.name; $("pPhone").value = me.phone;
+  }
+
+  $("profileForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const me = await API.put("/api/auth/me", { name: $("pName").value, phone: $("pPhone").value });
+      Auth.setUser(me);
+      QB.toast("Profile updated", "success");
+    } catch (err) { QB.toast(err.message, "error"); }
+  });
+
+  function resetAddrForm() {
+    $("addrForm").reset(); $("aId").value = ""; $("aCity").value = "Kolkata";
+    $("addrFormTitle").textContent = "Add a new address"; $("aCancel").classList.add("hidden");
+  }
+
+  async function loadAddresses() {
+    addresses = await API.get("/api/auth/addresses");
+    $("addrList").innerHTML = addresses.length ? addresses.map((a) => `
+      <div class="menu-item" data-id="${a.id}">
+        <div><strong>${esc(a.label)}</strong> ${a.is_default ? '<span class="pill ok">Default</span>' : ""}
+          <div class="small muted">${esc(a.line)}, ${esc(a.city)} ${esc(a.pincode)}</div></div>
+        <div class="row"><button class="btn small secondary" data-act="edit">Edit</button>
+          <button class="btn small danger" data-act="delete">Delete</button></div>
+      </div>`).join("") : `<div class="empty">No saved addresses yet.</div>`;
+  }
+
+  $("addrList").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-act]"); if (!b) return;
+    const id = Number(b.closest("[data-id]").dataset.id);
+    const a = addresses.find((x) => x.id === id);
+    if (b.dataset.act === "edit") {
+      $("aId").value = a.id; $("aLabel").value = a.label; $("aPin").value = a.pincode;
+      $("aLine").value = a.line; $("aCity").value = a.city; $("aDefault").checked = a.is_default;
+      $("addrFormTitle").textContent = "Edit address"; $("aCancel").classList.remove("hidden");
+    } else if (confirm("Delete this address?")) {
+      try { await API.del(`/api/auth/addresses/${id}`); loadAddresses(); } catch (err) { QB.toast(err.message, "error"); }
+    }
+  });
+  $("aCancel").onclick = resetAddrForm;
+
+  $("addrForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const body = { label: $("aLabel").value, line: $("aLine").value, city: $("aCity").value,
+                   pincode: $("aPin").value, is_default: $("aDefault").checked };
+    try {
+      if ($("aId").value) await API.put(`/api/auth/addresses/${$("aId").value}`, body);
+      else await API.post("/api/auth/addresses", body);
+      QB.toast("Address saved", "success");
+      resetAddrForm(); loadAddresses();
+    } catch (err) { QB.toast(err.message, "error"); }
+  });
+
+  loadProfile().catch((e) => QB.toast(e.message, "error"));
+  if (user.role === "customer") { $("addrCard").classList.remove("hidden"); loadAddresses(); }
+</script>
+</body>
+</html>

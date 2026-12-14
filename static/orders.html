@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QuickBite | My orders</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<main>
+  <div class="tabs">
+    <button id="tabOrders" class="active">My orders</button>
+    <button id="tabComplaints">Help &amp; complaints</button>
+  </div>
+
+  <section id="ordersView" class="stack"></section>
+
+  <section id="complaintsView" class="hidden split">
+    <div class="card"><h2>My complaints</h2><div id="complaintList"></div></div>
+    <form class="card" id="complaintForm">
+      <h2>Raise a complaint</h2>
+      <div class="field"><label for="cOrder">Related order</label><select id="cOrder"><option value="">General (no order)</option></select></div>
+      <div class="field"><label for="cSubject">Subject</label><input id="cSubject" maxlength="100"></div>
+      <div class="field"><label for="cDesc">Describe the problem (min 10 characters)</label><textarea id="cDesc" rows="4"></textarea></div>
+      <button class="btn block" type="submit">Submit complaint</button>
+    </form>
+  </section>
+</main>
+
+<script src="/js/api.js"></script>
+<script>
+  const { API, esc, money, statusPill, payPill } = QB;
+  QB.requireRole("customer");
+  QB.renderHeader("orders");
+  const $ = (id) => document.getElementById(id);
+  const focusId = Number(new URLSearchParams(location.search).get("id")) || null;
+  const FLOW = ["PLACED", "ACCEPTED", "PREPARING", "READY", "PICKED_UP", "DELIVERED"];
+  const LABEL = { PLACED: "Placed", ACCEPTED: "Accepted", PREPARING: "Preparing", READY: "Ready", PICKED_UP: "On the way", DELIVERED: "Delivered" };
+  let orders = [];
+
+  function tracker(o) {
+    if (o.status === "REJECTED") return `<p class="pill bad">This order was rejected by the restaurant.</p>`;
+    const idx = FLOW.indexOf(o.status);
+    return `<div class="tracker">${FLOW.map((s, i) => `<div class="step ${i <= idx ? "done" : ""}">${LABEL[s]}</div>`).join("")}</div>`;
+  }
+
+  function renderOrders() {
+    const box = $("ordersView");
+    if (!orders.length) { box.innerHTML = `<div class="card empty">You haven't ordered yet. <a href="/index.html">Find something tasty</a></div>`; return; }
+    box.innerHTML = orders.map((o) => `
+      <article class="card" id="order-${o.id}" ${o.id === focusId ? 'style="outline:2px solid var(--brand)"' : ""}>
+        <div class="row between">
+          <div><h3>Order #${o.id} · ${esc(o.restaurant_name)}</h3>
+            <div class="small muted">${esc(o.created_at)} · ${o.payment_method} ${payPill(o.payment_status)}</div></div>
+          <div data-testid="status-${o.id}">${statusPill(o.status)}</div>
+        </div>
+        ${tracker(o)}
+        <div class="small">${o.items.map((i) => `${esc(i.name)} × ${i.qty}`).join(", ")}</div>
+        <div class="row between small" style="margin-top:.5rem">
+          <span>Deliver to: ${esc(o.delivery_address)}</span>
+          <span>Subtotal ${money(o.subtotal)} + fee ${money(o.delivery_fee)} = <strong>${money(o.total)}</strong></span>
+        </div>
+        ${o.partner_name ? `<div class="small muted">Delivery partner: ${esc(o.partner_name)} (${esc(o.partner_phone)})</div>` : ""}
+        ${o.status !== "DELIVERED" && o.status !== "REJECTED" ? `<div class="small muted">Estimated delivery: ${o.eta_minutes} min from order time</div>` : ""}
+      </article>`).join("");
+    if (focusId) { const el = $("order-" + focusId); if (el) el.scrollIntoView({ block: "center" }); }
+  }
+
+  async function loadOrders() {
+    try { orders = await API.get("/api/orders"); renderOrders(); fillOrderSelect(); }
+    catch (e) { QB.toast(e.message, "error"); }
+  }
+
+  function fillOrderSelect() {
+    const sel = $("cOrder"), current = sel.value;
+    sel.innerHTML = `<option value="">General (no order)</option>` +
+      orders.map((o) => `<option value="${o.id}">#${o.id} · ${esc(o.restaurant_name)} · ${money(o.total)}</option>`).join("");
+    sel.value = current;
+  }
+
+  async function loadComplaints() {
+    const list = await API.get("/api/complaints");
+    $("complaintList").innerHTML = list.length ? `<div class="table-wrap"><table>
+      <tr><th>#</th><th>Subject</th><th>Status</th><th>Admin response</th></tr>
+      ${list.map((c) => `<tr><td>${c.id}</td><td>${esc(c.subject)}${c.order_id ? `<div class="small muted">Order #${c.order_id}</div>` : ""}</td>
+        <td><span class="pill ${c.status === "OPEN" ? "warn" : "ok"}">${c.status}</span></td>
+        <td>${esc(c.admin_response || "-")}</td></tr>`).join("")}</table></div>`
+      : `<div class="empty">No complaints raised.</div>`;
+  }
+
+  $("complaintForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await API.post("/api/complaints", { order_id: $("cOrder").value ? Number($("cOrder").value) : null,
+                                          subject: $("cSubject").value, description: $("cDesc").value });
+      QB.toast("Complaint submitted", "success");
+      e.target.reset();
+      loadComplaints();
+    } catch (err) { QB.toast(err.message, "error"); }
+  });
+
+  function tab(c) {
+    $("ordersView").classList.toggle("hidden", c);
+    $("complaintsView").classList.toggle("hidden", !c);
+    $("tabOrders").classList.toggle("active", !c);
+    $("tabComplaints").classList.toggle("active", c);
+    if (c) loadComplaints();
+  }
+  $("tabOrders").onclick = () => tab(false);
+  $("tabComplaints").onclick = () => tab(true);
+
+  // FR9: live tracking. Refresh whenever new notifications arrive.
+  let lastUnread = -1;
+  document.addEventListener("qb:notifications", (e) => {
+    if (e.detail.unread !== lastUnread) { lastUnread = e.detail.unread; loadOrders(); }
+  });
+  setInterval(loadOrders, 20000);
+  loadOrders();
+</script>
+</body>
+</html>

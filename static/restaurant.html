@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QuickBite | Menu</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<main>
+  <p><a href="/index.html">← All restaurants</a></p>
+  <div class="split">
+    <section class="card">
+      <div id="head"></div>
+      <div id="menu"></div>
+    </section>
+    <aside class="card" id="cartBox" style="position:sticky;top:5rem"></aside>
+  </div>
+</main>
+
+<script src="/js/api.js"></script>
+<script>
+  const { API, Auth, esc, money } = QB;
+  QB.renderHeader("browse");
+  const id = Number(new URLSearchParams(location.search).get("id"));
+  const user = Auth.user();
+  let cart = null;
+
+  async function loadMenu() {
+    try {
+      const r = await API.get(`/api/restaurants/${id}`);
+      document.title = `QuickBite | ${r.name}`;
+      document.getElementById("head").innerHTML = `
+        <div class="row between"><h1>${esc(r.name)}</h1>
+          ${r.is_open ? '<span class="pill ok">Open now</span>' : '<span class="pill bad">Closed</span>'}</div>
+        <p class="muted">${esc(r.cuisine)} · ${esc(r.address || r.area)}</p>`;
+      const groups = {};
+      r.menu.forEach((m) => (groups[m.category] = groups[m.category] || []).push(m));
+      document.getElementById("menu").innerHTML = Object.entries(groups).map(([cat, items]) => `
+        <h3 style="margin-top:1rem">${esc(cat)}</h3>
+        ${items.map((m) => `
+          <div class="menu-item ${m.is_available ? "" : "dim"}">
+            <div><div><span class="${m.is_veg ? "veg" : "nonveg"}" title="${m.is_veg ? "Veg" : "Non-veg"}"></span><strong>${esc(m.name)}</strong></div>
+              <div class="small muted">${esc(m.description)}</div>
+              <div class="price">${money(m.price)}</div></div>
+            <div>${m.is_available && r.is_open
+              ? `<button class="btn small" data-add="${m.id}" data-testid="add-${m.id}">Add</button>`
+              : `<span class="pill">${m.is_available ? "Closed" : "Unavailable"}</span>`}</div>
+          </div>`).join("")}`).join("") || `<div class="empty">No items on the menu yet.</div>`;
+    } catch (e) {
+      document.getElementById("head").innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+    }
+  }
+
+  function renderCart() {
+    const box = document.getElementById("cartBox");
+    if (!user) { box.innerHTML = `<h3>Your cart</h3><p class="muted">Log in to add items.</p><a class="btn block" href="/login.html?next=${encodeURIComponent(location.pathname + location.search)}">Log in</a>`; return; }
+    if (!cart || !cart.items.length) { box.innerHTML = `<h3>Your cart</h3><p class="muted">Your cart is empty.</p>`; return; }
+    box.innerHTML = `<h3>Your cart</h3><div class="small muted">${esc(cart.restaurant.name)}</div>
+      ${cart.items.map((i) => `<div class="summary-line"><span>${esc(i.name)} × ${i.qty}</span><span>${money(i.line_total)}</span></div>`).join("")}
+      <div class="summary-line"><span>Delivery fee</span><span>${money(cart.delivery_fee)}</span></div>
+      <div class="summary-line"><span>Estimated time</span><span>${cart.eta_minutes} min</span></div>
+      <div class="summary-line total"><span>Total</span><span>${money(cart.total)}</span></div>
+      <a class="btn block" href="/cart.html" style="margin-top:.75rem">Go to cart</a>`;
+  }
+
+  async function loadCart() {
+    if (user && user.role === "customer") { cart = await API.get("/api/cart"); }
+    renderCart();
+  }
+
+  async function add(itemId) {
+    if (!user) { location.href = "/login.html?next=" + encodeURIComponent(location.pathname + location.search); return; }
+    try {
+      cart = await API.post("/api/cart/items", { menu_item_id: itemId, qty: 1 });
+      renderCart();
+      QB.toast("Added to cart", "success");
+    } catch (e) {
+      if (e.status === 409 && confirm(e.message + "\n\nClear the cart and add this item?")) {
+        await API.del("/api/cart");
+        return add(itemId);
+      }
+      QB.toast(e.message, "error");
+    }
+  }
+
+  document.getElementById("menu").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-add]");
+    if (b) add(Number(b.dataset.add));
+  });
+  loadMenu();
+  loadCart().catch((e) => QB.toast(e.message, "error"));
+</script>
+</body>
+</html>

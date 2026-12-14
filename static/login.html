@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QuickBite | Log in or sign up</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<main style="max-width:520px">
+  <div class="card">
+    <div class="tabs">
+      <button id="tabLogin" class="active" type="button">Log in</button>
+      <button id="tabRegister" type="button">Create account</button>
+    </div>
+
+    <form id="loginForm" novalidate>
+      <div class="field"><label for="lEmail">Email</label><input id="lEmail" type="email" autocomplete="username" required></div>
+      <div class="field"><label for="lPass">Password</label><input id="lPass" type="password" autocomplete="current-password" required></div>
+      <button class="btn block" type="submit">Log in</button>
+      <p class="small muted" style="margin-top:1rem">Demo accounts (password <code>password123</code>):
+        customer@food.com · biryani@food.com · delivery@food.com · admin@food.com</p>
+    </form>
+
+    <form id="registerForm" class="hidden" novalidate>
+      <div class="field"><label for="rRole">I am a</label>
+        <select id="rRole">
+          <option value="customer">Customer</option>
+          <option value="restaurant">Restaurant owner</option>
+          <option value="delivery">Delivery partner</option>
+        </select></div>
+      <div class="form-grid">
+        <div class="field"><label for="rName">Full name</label><input id="rName" required></div>
+        <div class="field"><label for="rPhone">Mobile number</label><input id="rPhone" inputmode="numeric" maxlength="10" placeholder="10 digits"></div>
+      </div>
+      <div class="field"><label for="rEmail">Email</label><input id="rEmail" type="email" autocomplete="username"></div>
+      <div class="field"><label for="rPass">Password (min 6 characters)</label><input id="rPass" type="password" autocomplete="new-password"></div>
+      <div id="restFields" class="hidden">
+        <div class="field"><label for="rRest">Restaurant name</label><input id="rRest"></div>
+        <div class="form-grid">
+          <div class="field"><label for="rCuisine">Cuisine</label><input id="rCuisine" placeholder="e.g. Bengali"></div>
+          <div class="field"><label for="rArea">Area</label><input id="rArea" placeholder="e.g. Salt Lake"></div>
+        </div>
+        <div class="field"><label for="rAddr">Restaurant address</label><input id="rAddr"></div>
+      </div>
+      <button class="btn block" type="submit">Create account</button>
+    </form>
+  </div>
+</main>
+
+<script src="/js/api.js"></script>
+<script>
+  const { API, Auth } = QB;
+  QB.renderHeader("login");
+  const next = new URLSearchParams(location.search).get("next");
+  const $ = (id) => document.getElementById(id);
+
+  function go(user) {
+    const safeNext = next && next.startsWith("/") && !next.startsWith("//") ? next : null;
+    location.href = safeNext && user.role === "customer" ? safeNext : QB.homeFor(user.role);
+  }
+  if (Auth.user() && Auth.token()) go(Auth.user());
+
+  function showTab(reg) {
+    $("loginForm").classList.toggle("hidden", reg);
+    $("registerForm").classList.toggle("hidden", !reg);
+    $("tabLogin").classList.toggle("active", !reg);
+    $("tabRegister").classList.toggle("active", reg);
+  }
+  $("tabLogin").onclick = () => showTab(false);
+  $("tabRegister").onclick = () => showTab(true);
+  $("rRole").onchange = () => $("restFields").classList.toggle("hidden", $("rRole").value !== "restaurant");
+
+  $("loginForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const res = await API.post("/api/auth/login", { email: $("lEmail").value, password: $("lPass").value });
+      Auth.set(res.token, res.user);
+      go(res.user);
+    } catch (err) { QB.toast(err.message, "error"); }
+  });
+
+  $("registerForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const body = {
+      role: $("rRole").value, name: $("rName").value, phone: $("rPhone").value,
+      email: $("rEmail").value, password: $("rPass").value,
+    };
+    if (body.role === "restaurant") {
+      Object.assign(body, { restaurant_name: $("rRest").value, cuisine: $("rCuisine").value || null,
+                            area: $("rArea").value || null, restaurant_address: $("rAddr").value || null });
+    }
+    try {
+      const res = await API.post("/api/auth/register", body);
+      Auth.set(res.token, res.user);
+      QB.toast("Account created", "success");
+      go(res.user);
+    } catch (err) { QB.toast(err.message, "error"); }
+  });
+</script>
+</body>
+</html>
