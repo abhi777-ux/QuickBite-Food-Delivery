@@ -6,6 +6,20 @@
 | [DFD_Level_0.png](DFD_Level_0.png) | Context diagram: the system and its 5 external entities |
 | [DFD_Level_1.png](DFD_Level_1.png) | Processes 0.1 to 0.7 with data stores D1 to D8 |
 | [DFD_Level_2_Process_0.4.png](DFD_Level_2_Process_0.4.png) | Expansion of 0.4 "Process Order & Payment" (steps 4.1 to 4.5) |
+| [COCOMO_QuickBite.xlsx](COCOMO_QuickBite.xlsx) | Basic COCOMO (organic) estimate from the measured size of the repo |
+
+## COCOMO estimate
+
+Basic COCOMO, organic mode (a = 2.4, b = 1.05, c = 0.38), cost Rs 50,000 per month, as in the faculty template.
+
+| | Value |
+|---|---|
+| LOC (measured: app 2,523 + tests 1,072 + tools 571) | 4,166 |
+| KLOC | 4.166 |
+| Effort = 2.4 x KLOC^1.05 | 10.74 person-months |
+| Tdev = 2.5 x Effort^0.38 | 6.16 months |
+| Staff size = Effort / Tdev | 2 persons |
+| Cost to develop = Tdev x Rs 50,000 | Rs 3,08,076 |
 
 The data stores match the real SQLite tables in `app/database.py`:
 
